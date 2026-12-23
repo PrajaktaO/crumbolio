@@ -168,7 +168,7 @@ button:focus-visible{outline:3px solid #fff;outline-offset:3px}
   @keyframes runbelt{to{stroke-dashoffset:-14}}
   .bt .pin{position:absolute;left:50%;top:50%;width:22%;height:22%;margin:-11% 0 0 -11%;border-radius:50%;background:radial-gradient(circle at 35% 35%,#fff,#9aa3b5 45%,#5b6478);box-shadow:0 2px 2px rgba(0,0,0,.35);z-index:2}
   .bt .food{position:absolute;inset:16%;width:68%;height:68%;object-fit:contain;z-index:2;filter:drop-shadow(0 2px 1px rgba(0,0,0,.25));pointer-events:none}
-  .bt .food.got{filter:drop-shadow(0 0 6px #fff) drop-shadow(0 2px 1px rgba(0,0,0,.25))}
+  .bt .food.picked{animation:gone .45s forwards}
   .bt.no{animation:wob .3s}
   .bend{position:absolute;width:var(--bc);height:var(--bc);display:grid;place-items:center}
   .bend img{width:96%}
@@ -176,7 +176,7 @@ button:focus-visible{outline:3px solid #fff;outline-offset:3px}
   .bend .house::before{content:"";position:absolute;left:0;right:0;top:0;height:48%;background:var(--hot);clip-path:polygon(50% 0,100% 100%,0 100%)}
   .bend .house::after{content:"";position:absolute;left:14%;right:14%;bottom:0;height:54%;background:#FFC566;border-radius:2px;box-shadow:inset 0 0 0 2px #E39A35;background-image:linear-gradient(#8A5A33,#8A5A33);background-size:34% 64%;background-position:50% 100%;background-repeat:no-repeat}
   .rider{position:absolute;left:0;top:0;width:var(--bc);height:var(--bc);z-index:5;pointer-events:none;display:grid;place-items:center}
-  .rider img{width:70%;filter:drop-shadow(0 3px 2px rgba(0,0,0,.3))}
+  .rider img{width:100%;margin-top:-20%;filter:drop-shadow(0 3px 2px rgba(0,0,0,.3))}
   #maze{flex:1;display:flex;align-items:center;justify-content:center;min-height:0;padding:4px 10px;touch-action:none}
   .mz{position:relative;display:grid;grid-template-columns:repeat(var(--mw),var(--mc));background:#FFF4E0;border:5px solid var(--navy);border-radius:14px;box-shadow:0 6px 0 rgba(20,40,90,.25),0 10px 18px rgba(20,40,90,.2)}
   .mz i{width:var(--mc);height:var(--mc);border:0 solid var(--navy);position:relative;display:grid;place-items:center}
@@ -327,9 +327,9 @@ function spec(diff) {
     medium: { kind: 'sudoku', n: 6, bh: 2, bw: 3, givens: 13, blurb: '6\u00D76' },
     hard: { kind: 'sudoku', n: 9, bh: 3, bw: 3, givens: 23, blurb: '9\u00D79, few clues' } }[diff]);
   if (game === 'belt') return Object.assign(base, {
-    easy: { kind: 'belt', w: 4, h: 5, decoy: 0, tees: 0, items: 0, locks: 0, minLen: 7, blurb: 'Connect the belt' },
-    medium: { kind: 'belt', w: 5, h: 7, decoy: 0.8, tees: 0.15, items: 1, locks: 0, minLen: 14, blurb: 'Fake pieces' },
-    hard: { kind: 'belt', w: 6, h: 8, decoy: 0.95, tees: 0.35, items: 3, locks: 4, minLen: 22, blurb: 'Pick up 3 foods!' } }[diff]);
+    easy: { kind: 'belt', w: 4, h: 4, items: 1, locks: 0, blurb: 'Use all 16 pieces' },
+    medium: { kind: 'belt', w: 5, h: 6, items: 2, locks: 0, blurb: '30 pieces, 2 foods' },
+    hard: { kind: 'belt', w: 6, h: 8, items: 4, locks: 3, blurb: '48 pieces, 4 foods!' } }[diff]);
   if (game === 'maze') return Object.assign(base, {
     easy: { kind: 'maze', w: 7, h: 9, items: 0, fog: false, blurb: 'Find the house' },
     medium: { kind: 'maze', w: 11, h: 15, items: 4, fog: false, loops: 16, blurb: 'Pick up 4 foods' },
@@ -1045,71 +1045,50 @@ const BSVG = {
   c: '<path class="band" d="M28 -2V0A72 72 0 0 0 100 72H102V28H100A28 28 0 0 1 72 0V-2Z"/><path class="mid" d="M50 0A50 50 0 0 0 100 50"/>',
   t: '<path class="band" d="M-2 28H28V-2H72V28H102V72H-2Z"/><path class="mid" d="M0 50H100M50 0V50"/>'
 };
+// Every square holds a belt piece and the finished belt runs through all of them.
 function makeBelt(sp) {
   const r = rng(sp.seed), W = sp.w, H = sp.h;
-  const DV = [[0, -1, 1, 4], [1, 0, 2, 8], [0, 1, 4, 1], [-1, 0, 8, 2]];
-  for (let tries = 0; tries < 400; tries++) {
-    const a = Math.floor(r() * H), b = Math.floor(r() * H);
-    const seen = new Set([a * W]), path = [a * W]; let budget = 4000, found = null;
-    const dfs = c => {
-      if (--budget < 0) return false;
-      const x = c % W, y = (c - x) / W;
-      if (x === W - 1 && y === b) { if (path.length >= sp.minLen) { found = path.slice(); return true; } }
-      const opts = DV.slice(); for (let i = 3; i > 0; i--) { const j = Math.floor(r() * (i + 1)); [opts[i], opts[j]] = [opts[j], opts[i]]; }
-      for (const [dx, dy] of opts) {
-        const nx = x + dx, ny = y + dy, n = ny * W + nx;
-        if (nx < 0 || ny < 0 || nx >= W || ny >= H || seen.has(n)) continue;
-        seen.add(n); path.push(n);
-        if (dfs(n)) return true;
-        path.pop(); seen.delete(n);
-      }
-      return false;
-    };
-    if (!dfs(a * W)) continue;
-    // what each path cell needs to connect
-    const need = {};
-    found.forEach((c, k) => {
-      let m = 0;
-      const link = o => { const dx = o % W - c % W, dy = Math.floor(o / W) - Math.floor(c / W); m |= DV.find(d => d[0] === dx && d[1] === dy)[2]; };
-      if (k === 0) m |= 8; else link(found[k - 1]);
-      if (k === found.length - 1) m |= 2; else link(found[k + 1]);
-      need[c] = m;
-    });
-    const tiles = [];
-    for (let c = 0; c < W * H; c++) {
-      let t;
-      if (need[c] !== undefined) {
-        const straight = need[c] === 10 || need[c] === 5;
-        let kind = straight ? 's' : 'c';
-        if (r() < sp.tees) kind = 't';
-        const good = [0, 1, 2, 3].filter(k => kind === 't' ? (rotM(BASE.t, k) & need[c]) === need[c] : rotM(BASE[kind], k) === need[c]);
-        t = { kind, need: need[c], good, path: true };
-      } else {
-        const roll = r();
-        const kind = roll < sp.decoy ? (r() < sp.tees ? 't' : r() < 0.5 ? 's' : 'c') : null;
-        t = { kind, path: false, good: [0, 1, 2, 3] };
-      }
-      t.rot = Math.floor(r() * 4); t.turns = t.rot; t.lock = false;
-      tiles.push(t);
-    }
-    // locked pins: some on the route (already right), some on fake pieces
-    const pathCells = found.slice(1, -1);
-    for (let k = 0; k < sp.locks; k++) {
-      if (k % 2 === 0 && pathCells.length) { const c = pathCells.splice(Math.floor(r() * pathCells.length), 1)[0]; tiles[c].lock = true; tiles[c].rot = tiles[c].turns = tiles[c].good[0]; }
-      else { const cand = tiles.map((t, i) => i).filter(i => !tiles[i].path && tiles[i].kind); if (cand.length) tiles[cand[Math.floor(r() * cand.length)]].lock = true; }
-    }
-    // foods sit on the route
-    const items = [];
-    const mids = found.slice(2, -2).filter(c => !tiles[c].lock);
-    for (let k = 0; k < sp.items && mids.length; k++) {
-      const c = mids.splice(Math.floor((k + 0.5) / sp.items * mids.length), 1)[0];
-      items.push(c); tiles[c].item = sp.foods[k + 1];
-    }
-    const par = found.reduce((t, c) => { const T = tiles[c]; if (T.lock) return t; return t + Math.min(...T.good.map(g => ((g - T.rot) % 4 + 4) % 4)); }, 0);
-    if (par < 2) continue;
-    return { W, H, a, b, route: found, tiles, items, par };
+  const nb = c => { const x = c % W, y = (c - x) / W, o = []; if (x > 0) o.push(c - 1); if (x < W - 1) o.push(c + 1); if (y > 0) o.push(c - W); if (y < H - 1) o.push(c + W); return o; };
+  // a random path through every square (shuffled with "backbite" moves) that starts on the left edge and ends on the right
+  let p = []; for (let x = 0; x < W; x++) for (let y = 0; y < H; y++) p.push((x % 2 ? H - 1 - y : y) * W + x);
+  const backbite = () => {
+    if (r() < 0.5) p.reverse();
+    const end = p[p.length - 1], at = new Map(p.map((c, i) => [c, i]));
+    const cand = nb(end).filter(c => at.get(c) !== p.length - 2);
+    const i = at.get(cand[Math.floor(r() * cand.length)]);
+    p = p.slice(0, i + 1).concat(p.slice(i + 1).reverse());
+  };
+  for (let it = 0; it < W * H * 30; it++) backbite();
+  for (let guard = 0; guard < 20000; guard++) {
+    const a0 = p[0] % W, a1 = p[p.length - 1] % W;
+    if (a0 === 0 && a1 === W - 1) break;
+    if (a1 === 0 && a0 === W - 1) { p.reverse(); break; }
+    backbite();
   }
-  return null;
+  const DV = [[0, -1, 1], [1, 0, 2], [0, 1, 4], [-1, 0, 8]];
+  const dirTo = (c, o) => DV.find(d => d[0] === o % W - c % W && d[1] === Math.floor(o / W) - Math.floor(c / W))[2];
+  const tiles = new Array(W * H);
+  p.forEach((c, k) => {
+    let m = 0;
+    m |= k === 0 ? 8 : dirTo(c, p[k - 1]);
+    m |= k === p.length - 1 ? 2 : dirTo(c, p[k + 1]);
+    const kind = m === 10 || m === 5 ? 's' : 'c';
+    const good = [0, 1, 2, 3].filter(q => rotM(BASE[kind], q) === m);
+    const rot = Math.floor(r() * 4);
+    tiles[c] = { kind, need: m, good, rot, turns: rot, lock: false, path: true };
+  });
+  const mids = p.slice(1, -1);
+  for (let k = 0; k < sp.locks; k++) { const c = mids.splice(Math.floor(r() * mids.length), 1)[0]; const t = tiles[c]; t.lock = true; t.rot = t.turns = t.good[0]; }
+  const items = [];
+  const spots = p.slice(2, -2).filter(c => !tiles[c].lock);
+  for (let k = 0; k < sp.items; k++) {
+    const c = spots[Math.floor((k + 0.3 + r() * 0.4) / sp.items * spots.length)];
+    if (!items.includes(c)) { items.push(c); tiles[c].item = sp.foods[k]; }
+  }
+  // make sure the scrambled board isn't already right
+  if (p.every(c => tiles[c].good.includes(tiles[c].rot))) { const t = tiles[p[1]]; t.rot = (t.rot + 1) % 4; t.turns = t.rot; }
+  const par = p.reduce((t, c) => { const T = tiles[c]; return T.lock ? t : t + Math.min(...T.good.map(g => ((g - T.rot) % 4 + 4) % 4)); }, 0);
+  return { W, H, a: Math.floor(p[0] / W), b: Math.floor(p[p.length - 1] / W), route: p, tiles, items, par };
 }
 function startBelt(sp) {
   G = null; R = null; Q = null; M = null;
@@ -1118,7 +1097,7 @@ function startBelt(sp) {
   $('gTitle').innerHTML = NAMES[CUR] + '<small>Belt Builder</small>';
   renderBelt(); renderFoot(); beltCheck(); beltInfo();
 }
-function beltInfo() { if (B) $('gInfo').textContent = (B.items.length ? 'Belt must pass every food' : 'Tap pieces to turn them') + '  \u00B7  Taps ' + B.taps + '  \u00B7  3 stars in ' + beltStarTaps(); }
+function beltInfo() { if (B) $('gInfo').textContent = 'Use every piece' + '  \u00B7  Taps ' + B.taps + '  \u00B7  3 stars in ' + beltStarTaps(); }
 const beltStarTaps = () => B.par + 2;
 function renderBelt() {
   const { W, H } = B;
@@ -1150,8 +1129,15 @@ function beltCheck() {
       }
     }
   }
-  document.querySelectorAll('#bgrid .bt').forEach(el => { const c = +el.dataset.c; el.classList.toggle('on', on.has(c)); const f = el.querySelector('.food'); if (f) f.classList.toggle('got', on.has(c)); });
-  const done = on.has(end) && (beltMask(tiles[end]) & 2) && B.items.every(i => on.has(i));
+  document.querySelectorAll('#bgrid .bt').forEach(el => { const c = +el.dataset.c; el.classList.toggle('on', on.has(c)); });
+  const loose = c => { const m = beltMask(tiles[c]), x = c % W, y = (c - x) / W;
+    for (const [dx, dy, bit, opp] of [[0, -1, 1, 4], [1, 0, 2, 8], [0, 1, 4, 1], [-1, 0, 8, 2]]) {
+      if (!(m & bit)) continue;
+      if ((c === start && bit === 8) || (c === end && bit === 2)) continue;
+      const nx = x + dx, ny = y + dy;
+      if (nx < 0 || ny < 0 || nx >= W || ny >= H || !(beltMask(tiles[ny * W + nx]) & opp)) return true;
+    } return false; };
+  const done = on.size === W * H && (beltMask(tiles[end]) & 2) && !tiles.some((t, c) => loose(c));
   return done ? { on, prev, start, end } : null;
 }
 $('belt').addEventListener('click', e => {
@@ -1166,36 +1152,46 @@ $('belt').addEventListener('click', e => {
   if (win) beltWin(win);
 });
 // route through every food: walk the connected belt from the kitchen to the house
-function beltRoute(win) {
-  const { W, tiles } = B;
-  const adj = c => { const m = beltMask(tiles[c]), x = c % W, y = (c - x) / W, out = [];
-    for (const [dx, dy, bit, opp] of [[0, -1, 1, 4], [1, 0, 2, 8], [0, 1, 4, 1], [-1, 0, 8, 2]]) {
-      const n = (y + dy) * W + x + dx;
-      if ((m & bit) && win.on.has(n) && (beltMask(tiles[n]) & opp)) out.push(n);
-    } return out; };
-  let route = [win.start], cur = win.start;
-  for (const stop of [...B.items, win.end]) {
-    const prev = { [cur]: -1 }, q = [cur];
-    while (q.length) { const c = q.shift(); if (c === stop) break; for (const n of adj(c)) if (!(n in prev)) { prev[n] = c; q.push(n); } }
-    const seg = []; for (let c = stop; c !== cur && c !== undefined && c !== -1; c = prev[c]) seg.unshift(c);
-    route = route.concat(seg); cur = stop;
-  }
-  return route;
-}
 function beltWin(win) {
   B.busy = true; renderFoot();
-  document.querySelectorAll('#bgrid .bt.on').forEach(el => el.classList.add('run'));
-  const route = beltRoute(win), cs = parseFloat(getComputedStyle($('belt')).getPropertyValue('--bc'));
-  const rider = document.createElement('div'); rider.className = 'rider'; rider.innerHTML = `<img src="${IMG[B.sp.foods[0]]}" alt="">`;
-  $('bw').appendChild(rider);
-  const pos = c => { const x = c % B.W, y = (c - x) / B.W; return `translate(${(x + 1) * cs + 5}px,${y * cs + 5}px)`; };
-  const frames = [{ transform: `translate(0px,${B.a * cs + 5}px)` }, ...route.map(c => ({ transform: pos(c) })), { transform: `translate(${(B.W + 1) * cs + 10}px,${B.b * cs + 5}px)` }];
-  const dur = Math.min(4000, frames.length * 160);
-  try { rider.animate(frames, { duration: dur, easing: 'linear', fill: 'forwards' }); } catch (e) {}
-  setTimeout(() => {
-    const t3 = beltStarTaps(), st = B.taps <= t3 ? 3 : B.taps <= Math.ceil(B.par * 1.6) + 4 ? 2 : 1;
-    finish(st, B.sp.reward + st * 4, 'Belt built in ' + B.taps + ' taps');
-  }, dur + 300);
+  document.querySelectorAll('#bgrid .bt').forEach(el => el.classList.add('run'));
+  // walk the finished belt from the kitchen
+  const { W, tiles } = B, route = [win.start];
+  for (let prev = -1, c = win.start; c !== win.end && route.length <= W * B.H;) {
+    const m = beltMask(tiles[c]), x = c % W, y = (c - x) / W;
+    const nxt = [[0, -1, 1], [1, 0, 2], [0, 1, 4], [-1, 0, 8]].filter(([dx, dy, bit]) => m & bit).map(([dx, dy]) => (y + dy) * W + x + dx)
+      .find(n => n !== prev && n >= 0 && n < W * B.H && Math.abs(n % W - x) <= 1);
+    if (nxt === undefined) break;
+    prev = c; c = nxt; route.push(c);
+  }
+  const cs = parseFloat(getComputedStyle($('belt')).getPropertyValue('--bc'));
+  const rider = document.createElement('div'); rider.className = 'rider';
+  rider.innerHTML = `<img src="${IMG.cheer}" alt="Penguin riding the belt">`;
+  $('bw').appendChild(rider); $('bStart').style.visibility = 'hidden';  // the kitchen penguin hops on the belt
+  const at = (x, y) => `translate(${x * cs}px,${y * cs + 5}px)`;
+  rider.style.transform = at(0, B.a);
+  const step = Math.max(90, Math.min(170, 5200 / (route.length + 2)));
+  rider.style.transition = `transform ${step}ms linear`;
+  let k = 0, got = 0;
+  const go = () => {
+    if (k < route.length) {
+      const c = route[k++], x = c % W, y = (c - x) / W;
+      rider.style.transform = `translate(${(x + 1) * cs + 5}px,${y * cs + 5}px)`;
+      if (tiles[c].item) setTimeout(() => {
+        const f = document.querySelector(`#bgrid .bt[data-c="${c}"] .food`);
+        if (f) f.classList.add('picked'); got++;
+        toast(got < B.items.length ? 'Picked up!' : 'All picked up!');
+      }, step * 0.6);
+      setTimeout(go, step);
+    } else {
+      rider.style.transform = `translate(${(W + 1) * cs + 5}px,${B.b * cs + 5}px)`;
+      setTimeout(() => {
+        const t3 = beltStarTaps(), st = B.taps <= t3 ? 3 : B.taps <= Math.ceil(B.par * 1.6) + 4 ? 2 : 1;
+        finish(st, B.sp.reward + st * 4, 'Penguin delivered in ' + B.taps + ' taps');
+      }, step + 400);
+    }
+  };
+  requestAnimationFrame(() => requestAnimationFrame(go));
 }
 // turn the first wrong piece on the route the right way
 function beltHint() {
@@ -1260,7 +1256,7 @@ $('howBtn').onclick = () => {
     <li><b>Sort the Shelf:</b> tap a jar, then tap another jar to move the top food. A food can only go on the same food or into an empty jar. Fill every jar with one kind. On Medium and Hard, foods under the top are hidden until you uncover them.</li>
     <li><b>Connect the Foods:</b> drag a line from each food to its twin. Lines can't cross, and every square must be filled.</li>
     <li><b>Picture Sudoku:</b> tap an empty square, then a food. Each row, column and box has every food once.</li>
-    <li><b>Belt Builder:</b> tap belt pieces to turn them and join the kitchen to the house. Pinned pieces can't turn. On harder levels the belt must pass over every food.</li>
+    <li><b>Belt Builder:</b> tap belt pieces to turn them and build one belt from the kitchen to the house that uses every piece. Pinned pieces can't turn. Then the penguin rides it and picks up the foods on the way.</li>
     <li><b>Delivery Maze:</b> swipe (or tap) to walk the penguin through the maze. Pick up the foods, then deliver to the house. On Hard it's dark, so you only see close by.</li>
     <li><b>Recipe Recall:</b> watch the penguin's order, then tap the foods in the same order.</li>
     <li><b>Chef's Special days:</b> a different game for each level.</li>
