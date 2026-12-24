@@ -188,6 +188,14 @@ button:focus-visible{outline:3px solid #fff;outline-offset:3px}
   .mz i.fog::after{content:"";position:absolute;inset:calc(-1px - var(--mt));z-index:1;background:#2A3B73;opacity:.97;transition:opacity .25s}
   .mz i.seen::after{opacity:.72}
   .mz .house{width:84%;height:84%;position:relative}
+  .mz .gate{position:absolute;z-index:2;border-radius:3px;background:repeating-linear-gradient(45deg,#F2A622 0 5px,#8A5A1A 5px 10px);box-shadow:0 0 0 2px #fff;transition:opacity .4s,transform .4s}
+  .mz .gate.g1{top:calc(-1px - var(--mt));left:4%;right:4%;height:calc(var(--mt) * 2.6)}
+  .mz .gate.g4{bottom:calc(-1px - var(--mt));left:4%;right:4%;height:calc(var(--mt) * 2.6)}
+  .mz .gate.g2{right:calc(-1px - var(--mt));top:4%;bottom:4%;width:calc(var(--mt) * 2.6)}
+  .mz .gate.g8{left:calc(-1px - var(--mt));top:4%;bottom:4%;width:calc(var(--mt) * 2.6)}
+  .mz .gate.open{opacity:0;transform:scale(.3)}
+  .mz .key{width:80%;height:80%;filter:drop-shadow(0 2px 1px rgba(0,0,0,.25));animation:breathe 1.4s ease-in-out infinite}
+  .mz .key.gone{animation:gone .4s forwards}
   .mz .house::before{content:"";position:absolute;left:0;right:0;top:0;height:48%;background:var(--hot);clip-path:polygon(50% 0,100% 100%,0 100%)}
   .mz .house::after{content:"";position:absolute;left:14%;right:14%;bottom:0;height:54%;background:#FFC566;border-radius:2px;box-shadow:inset 0 0 0 2px #E39A35;background-image:linear-gradient(#8A5A33,#8A5A33);background-size:34% 64%;background-position:50% 100%;background-repeat:no-repeat}
   .mz .house.locked{filter:grayscale(.7) opacity(.7)}
@@ -332,8 +340,8 @@ function spec(diff) {
     hard: { kind: 'belt', w: 6, h: 8, items: 4, locks: 3, blurb: '48 pieces, 4 foods!' } }[diff]);
   if (game === 'maze') return Object.assign(base, {
     easy: { kind: 'maze', w: 7, h: 9, items: 0, fog: false, blurb: 'Find the house' },
-    medium: { kind: 'maze', w: 11, h: 15, items: 4, fog: false, loops: 16, blurb: 'Pick up 4 foods' },
-    hard: { kind: 'maze', w: 13, h: 17, items: 5, fog: true, loops: 30, blurb: '5 foods, in the dark!' } }[diff]);
+    medium: { kind: 'maze', w: 11, h: 15, items: 3, fog: false, loops: 20, gate: true, blurb: 'Find the key first' },
+    hard: { kind: 'maze', w: 13, h: 17, items: 5, fog: true, loops: 12, braid: 0.9, flash: 3000, limit: true, blurb: 'Look, then lights out!' } }[diff]);
   return Object.assign(base, {
     easy: { kind: 'sort', colors: 3, cap: 3, empty: 2, blurb: '3 foods' },
     medium: { kind: 'sort', colors: 5, cap: 4, empty: 2, hidden: true, blurb: '5 foods, hidden' },
@@ -493,8 +501,9 @@ function renderFoot() {
     $('gFoot').innerHTML = `<button class="btn gold" id="hintBtn" ${S.coins < 10 || !B || B.busy ? 'disabled' : ''}>Fix a piece &middot; 10</button><button class="btn blue" id="rsBtn">Restart</button>`;
     $('hintBtn').onclick = beltHint; $('rsBtn').onclick = startLevel;
   } else if (sp.kind === 'maze') {
-    $('gFoot').innerHTML = `<button class="btn gold" id="hintBtn" ${S.coins < 10 || !M || M.busy ? 'disabled' : ''}>Show way &middot; 10</button><button class="btn blue" id="rsBtn">Restart</button>`;
-    $('hintBtn').onclick = mazeHint; $('rsBtn').onclick = startLevel;
+    const fl = !!sp.flash;
+    $('gFoot').innerHTML = `<button class="btn gold" id="hintBtn" ${S.coins < 10 || !M || M.busy ? 'disabled' : ''}>${fl ? 'Quick look' : 'Show way'} &middot; 10</button><button class="btn blue" id="rsBtn">Restart</button>`;
+    $('hintBtn').onclick = fl ? () => { if (M && !M.busy && S.coins >= 10) { S.coins -= 10; save(); refreshPills(); flashMaze(1500, false); } } : mazeHint; $('rsBtn').onclick = startLevel;
   } else if (sp.kind === 'sort') {
     $('gFoot').innerHTML = `<button class="btn gold" id="undoBtn" ${!Q || !Q.hist.length ? 'disabled' : ''}>Undo</button><button class="btn blue" id="rsBtn">Restart</button>`;
     $('undoBtn').onclick = undoSort; $('rsBtn').onclick = startLevel;
@@ -713,9 +722,20 @@ function makeMaze(sp) {
     const x = Math.floor(r() * (W - 1)), y = Math.floor(r() * H);
     open[y * W + x] |= 2; open[y * W + x + 1] |= 8;
   }
+  // Hard: remove most dead ends, so the dark has real crossroads and loops
+  if (sp.braid) for (let c = 0; c < W * H; c++) {
+    const o = open[c]; if ((o & (o - 1)) !== 0 || r() > sp.braid) continue;
+    const x = c % W, y = (c - x) / W;
+    const opts = Object.values(DIRS).filter(([dx, dy, a]) => !(o & a) && x + dx >= 0 && y + dy >= 0 && x + dx < W && y + dy < H);
+    if (!opts.length) continue;
+    const [dx, dy, a, b] = opts[Math.floor(r() * opts.length)];
+    open[c] |= a; open[(y + dy) * W + x + dx] |= b;
+  }
+  const state = { gate: null, gateOpen: true };
+  const pass = (c, bit) => (open[c] & bit) && (state.gateOpen || !state.gate || !((c === state.gate.c && bit === state.gate.bc) || (c === state.gate.n && bit === state.gate.bn)));
   const dist = from => { const d = new Array(W * H).fill(-1), q = [from]; d[from] = 0;
     while (q.length) { const c = q.shift(), x = c % W, y = (c - x) / W;
-      for (const [dx, dy, bit] of Object.values(DIRS)) if (open[c] & bit) { const n = (y + dy) * W + x + dx; if (d[n] < 0) { d[n] = d[c] + 1; q.push(n); } } }
+      for (const [dx, dy, bit] of Object.values(DIRS)) if (pass(c, bit)) { const n = (y + dy) * W + x + dx; if (d[n] < 0) { d[n] = d[c] + 1; q.push(n); } } }
     return d; };
   const start = (H - 1) * W, d0 = dist(start);
   let goal = 0; d0.forEach((v, i) => { if (v > d0[goal]) goal = i; });
@@ -726,24 +746,53 @@ function makeMaze(sp) {
     const i = cells.splice(Math.floor(r() * cells.length), 1)[0];
     if (items.every(o => Math.abs(o % W - i % W) + Math.abs(Math.floor(o / W) - Math.floor(i / W)) > 3)) items.push(i);
   }
+  // Medium: a locked gate on the way to the house; its key is hidden on the near side
+  let key = -1;
+  if (sp.gate) {
+    const dg = dist(goal), path = [start];
+    for (let c = start; c !== goal;) { const x = c % W, y = (c - x) / W;
+      const n = Object.values(DIRS).filter(([, , bit]) => open[c] & bit).map(([dx, dy]) => (y + dy) * W + x + dx).find(n => dg[n] === dg[c] - 1);
+      path.push(n); c = n; }
+    const cands = [];
+    for (let k = Math.floor(path.length * 0.35); k < Math.floor(path.length * 0.85); k++) cands.push(k);
+    for (let i = cands.length - 1; i > 0; i--) { const j = Math.floor(r() * (i + 1)); [cands[i], cands[j]] = [cands[j], cands[i]]; }
+    for (const k of cands) {
+      const c = path[k], n = path[k + 1], dx = n % W - c % W, dy = Math.floor(n / W) - Math.floor(c / W);
+      const [, , bc, bn] = Object.values(DIRS).find(d => d[0] === dx && d[1] === dy);
+      state.gate = { c, n, bc, bn }; state.gateOpen = false;
+      const ds = dist(start);
+      if (ds[goal] < 0) {  // the gate really blocks the way: hide the key far away on this side
+        let best = -1; ds.forEach((v, i) => { if (v > 0 && !items.includes(i) && (best < 0 || v > ds[best])) best = i; });
+        key = best; break;
+      }
+      state.gate = null; state.gateOpen = true;
+    }
+    state.gateOpen = true;  // the best-route count below ignores the gate
+  }
   // shortest full route: start -> every food (best order) -> house
-  const D = {}; [start, ...items].forEach(c => D[c] = dist(c));
+  const stops = key >= 0 ? items.concat([key]) : items;
+  const D = {}; [start, ...stops].forEach(c => D[c] = dist(c));
   const perms = a => a.length < 2 ? [a] : a.flatMap((x, i) => perms([...a.slice(0, i), ...a.slice(i + 1)]).map(p => [x, ...p]));
   let best = Infinity;
-  for (const p of perms(items)) { let c = start, t = 0; for (const i of p) { t += D[c][i]; c = i; } t += D[c][goal]; best = Math.min(best, t); }
-  return { W, H, open, start, goal, items: items.map(i => ({ i, f: sp.foods[items.indexOf(i)] })), par: best, dist };
+  for (const p of perms(stops)) { let c = start, t = 0; for (const i of p) { t += D[c][i]; c = i; } t += D[c][goal]; best = Math.min(best, t); }
+  if (state.gate) state.gateOpen = false;
+  return { W, H, open, start, goal, items: items.map(i => ({ i, f: sp.foods[items.indexOf(i)] })), par: best, dist, pass, state, key };
 }
 function startMaze(sp) {
   G = null; R = null; Q = null;
   $('board').hidden = true; $('recipe').hidden = true; $('sort').hidden = true; $('maze').hidden = false;
   const mz = makeMaze(sp);
-  M = Object.assign(mz, { sp, pos: mz.start, steps: 0, left: mz.items.length, busy: false, seen: new Set() });
+  M = Object.assign(mz, { sp, pos: mz.start, steps: 0, left: mz.items.length, busy: false, seen: new Set(), gotKey: false,
+    limit: sp.limit ? Math.ceil(mz.par * 1.3) + 6 : 0, flashing: false });
   $('gTitle').innerHTML = NAMES[CUR] + '<small>Delivery Maze</small>';
   renderMaze(); renderFoot(); mazeInfo();
+  if (sp.flash) flashMaze(sp.flash, true);
 }
 function mazeInfo() {
   if (!M) return;
-  $('gInfo').textContent = (M.left ? 'Pick up ' + M.left + ' more ' + (M.left === 1 ? 'food' : 'foods') + ', then go to the house' : 'Deliver to the house!') + '  \u00B7  Steps ' + M.steps;
+  if (M.flashing) return;
+  const need = M.key >= 0 && !M.gotKey ? 'Find the key to open the gate' : M.left ? 'Pick up ' + M.left + ' more ' + (M.left === 1 ? 'food' : 'foods') : 'Deliver to the house!';
+  $('gInfo').textContent = need + '  \u00B7  Steps ' + M.steps + (M.limit ? ' / ' + M.limit : '');
 }
 function renderMaze() {
   const { W, H, open } = M;
@@ -751,7 +800,8 @@ function renderMaze() {
   for (let c = 0; c < W * H; c++) {
     const o = open[c], it = M.items.find(t => t.i === c);
     const cls = (o & 1 ? '' : ' wn') + (o & 2 ? '' : ' we') + (o & 4 ? '' : ' ws') + (o & 8 ? '' : ' ww');
-    h += `<i data-c="${c}" class="${cls}">${c === M.goal ? `<span class="house${M.left ? ' locked' : ''}"></span>` : c === M.start ? '<span class="start"></span>' : it ? `<img src="${IMG[it.f]}" alt="${it.f}">` : ''}</i>`;
+    const g = M.state.gate && !M.state.gateOpen && c === M.state.gate.c ? `<span class="gate g${M.state.gate.bc}"></span>` : '';
+    h += `<i data-c="${c}" class="${cls}">${g}${c === M.goal ? `<span class="house${M.left ? ' locked' : ''}"></span>` : c === M.start ? '<span class="start"></span>' : it ? `<img src="${IMG[it.f]}" alt="${it.f}">` : c === M.key ? KEY_SVG : ''}</i>`;
   }
   $('maze').innerHTML = `<div class="mz" id="mz">${h}<div class="pg" id="pg"><img src="${IMG.cheer}" alt="Penguin"></div><div class="swipeTip">Swipe to walk, or tap where to go</div></div>`;
   sizeMaze(); placePeng(0); fog();
@@ -771,8 +821,22 @@ function placePeng(cells) {
   p.style.setProperty('--md', Math.max(0.08, cells * 0.075) + 's');
   p.style.transform = `translate(${x * cs}px,${y * cs}px)`;
 }
+const KEY_SVG = '<svg class="key" viewBox="0 0 40 40" aria-label="Key"><circle cx="13" cy="20" r="8" fill="none" stroke="#E39A10" stroke-width="5"/><path d="M20 20h16M30 20v6M35 20v5" stroke="#E39A10" stroke-width="5" stroke-linecap="round"/><circle cx="13" cy="20" r="8" fill="none" stroke="#FFD45A" stroke-width="2"/></svg>';
+// Hard: the whole maze shows for a moment, then the lights go out
+function flashMaze(ms, first) {
+  M.flashing = true; M.busy = true; renderFoot();
+  document.querySelectorAll('#mz i').forEach(el => el.classList.remove('fog', 'seen'));
+  let left = Math.ceil(ms / 1000);
+  const tick = () => {
+    if (!M || !M.flashing) return;
+    $('gInfo').textContent = (first ? 'Remember the way! ' : 'Quick look! ') + left;
+    if (left-- <= 0) { M.flashing = false; M.busy = false; fog(); mazeInfo(); renderFoot(); if (first) toast('Lights out!'); return; }
+    setTimeout(tick, 1000);
+  };
+  tick();
+}
 function fog() {
-  if (!M.sp.fog) return;
+  if (!M.sp.fog || M.flashing) return;
   const [px, py] = cellXY(M.pos);
   document.querySelectorAll('#mz i').forEach(el => {
     const c = +el.dataset.c, [x, y] = cellXY(c), near = Math.max(Math.abs(x - px), Math.abs(y - py)) <= 1;
@@ -785,12 +849,12 @@ function mazeMove(dir) {
   if (!M || M.busy) return;
   const [dx, dy, bit] = DIRS[dir];
   let c = M.pos, n = 0;
-  const sideOpen = (cell) => { const o = M.open[cell]; return dir === 'n' || dir === 's' ? (o & 2) || (o & 8) : (o & 1) || (o & 4); };
-  while (M.open[c] & bit) {
+  const sideOpen = (cell) => dir === 'n' || dir === 's' ? M.pass(cell, 2) || M.pass(cell, 8) : M.pass(cell, 1) || M.pass(cell, 4);
+  while (M.pass(c, bit)) {
     c += dy * M.W + dx; n++;
     const it = M.items.find(t => t.i === c);
     if (it) { it.got = true; }
-    if (c === M.goal || it || sideOpen(c)) break;
+    if (c === M.goal || it || c === M.key || sideOpen(c)) break;
   }
   if (!n) { const p = $('pg'); p.classList.remove('bump'); void p.offsetWidth; p.classList.add('bump'); return; }
   M.busy = true; M.pos = c; M.steps += n; placePeng(n);
@@ -800,7 +864,13 @@ function mazeMove(dir) {
       const el = document.querySelector(`#mz i[data-c="${it.i}"]`); el.classList.add('got'); toast('Yum! ' + (M.left ? M.left + ' to go' : 'Now deliver!'));
       if (!M.left) { const hs = document.querySelector('#mz .house'); hs && hs.classList.remove('locked'); }
     }
+    if (M.pos === M.key && !M.gotKey) {
+      M.gotKey = true; M.state.gateOpen = true; toast('Got the key! The gate is open');
+      document.querySelector(`#mz i[data-c="${M.key}"] .key`)?.classList.add('gone');
+      document.querySelector('#mz .gate')?.classList.add('open');
+    }
     M.busy = false; fog(); mazeInfo(); renderFoot();
+    if (M.limit && M.steps > M.limit && !(M.pos === M.goal && !M.left)) { M.busy = true; setTimeout(() => failLevel('Out of steps! The penguin got lost in the dark.'), 400); return; }
     if (M.pos === M.goal && !M.left) {
       M.busy = true;
       const t3 = Math.ceil(M.par * 1.2) + 2, st = M.steps <= t3 ? 3 : M.steps <= Math.ceil(M.par * 1.8) + 4 ? 2 : 1;
@@ -812,11 +882,11 @@ function mazeMove(dir) {
 function mazeHint() {
   if (!M || M.busy || S.coins < 10) return;
   S.coins -= 10; save(); refreshPills(); renderFoot();
-  const targets = M.items.filter(t => !t.done).map(t => t.i); if (!targets.length) targets.push(M.goal);
-  const d = M.dist(M.pos); const tgt = targets.sort((a, b) => d[a] - d[b])[0];
+  const targets = M.items.filter(t => !t.done).map(t => t.i).concat(M.key >= 0 && !M.gotKey ? [M.key] : []); if (!targets.length) targets.push(M.goal);
+  const d = M.dist(M.pos); const tgt = targets.filter(t => d[t] >= 0).sort((a, b) => d[a] - d[b])[0] ?? M.goal;
   const back = M.dist(tgt); const path = [];
   let c = M.pos;
-  while (c !== tgt) { for (const [dx, dy, bit] of Object.values(DIRS)) { if (M.open[c] & bit) { const n = c + dy * M.W + dx; if (back[n] === back[c] - 1) { c = n; break; } } } path.push(c); if (path.length > 400) break; }
+  while (c !== tgt) { for (const [dx, dy, bit] of Object.values(DIRS)) { if (M.pass(c, bit)) { const n = c + dy * M.W + dx; if (back[n] === back[c] - 1) { c = n; break; } } } path.push(c); if (path.length > 400) break; }
   path.forEach(p => { const el = document.querySelector(`#mz i[data-c="${p}"]`); el.classList.add('path'); el.classList.remove('fog'); });
   setTimeout(() => { path.forEach(p => document.querySelector(`#mz i[data-c="${p}"]`)?.classList.remove('path')); fog(); }, 1800);
 }
@@ -1238,6 +1308,14 @@ function finish(stars, coins, line) {
   $('oHome').onclick = goHome;
   if (next) $('oNext').onclick = () => { CUR = next; startLevel(); };
 }
+function failLevel(msg) {
+  $('panel').innerHTML = `<div class="ribbon">Oops!</div>
+    <img class="peng sad" src="${IMG.sad}" alt="Sad chef penguin">
+    <p>${msg} Want to try again?</p>
+    <div class="btns"><button class="btn blue" id="oHome">Home</button><button class="btn green" id="oNext">Try again</button></div>`;
+  $('ov').hidden = false;
+  $('oHome').onclick = goHome; $('oNext').onclick = startLevel;
+}
 function failRecipe() {
   $('panel').innerHTML = `<div class="ribbon">Oops!</div>
     <img class="peng sad" src="${IMG.sad}" alt="Sad chef penguin">
@@ -1257,7 +1335,7 @@ $('howBtn').onclick = () => {
     <li><b>Connect the Foods:</b> drag a line from each food to its twin. Lines can't cross, and every square must be filled.</li>
     <li><b>Picture Sudoku:</b> tap an empty square, then a food. Each row, column and box has every food once.</li>
     <li><b>Belt Builder:</b> tap belt pieces to turn them and build one belt from the kitchen to the house that uses every piece. Pinned pieces can't turn. Then the penguin rides it and picks up the foods on the way.</li>
-    <li><b>Delivery Maze:</b> swipe (or tap) to walk the penguin through the maze. Pick up the foods, then deliver to the house. On Hard it's dark, so you only see close by.</li>
+    <li><b>Delivery Maze:</b> swipe (or tap) to walk the penguin through the maze. Pick up the foods, then deliver to the house. On Medium a gate blocks the way until you find its key. On Hard you see the maze for 3 seconds, then the lights go out and your steps are limited.</li>
     <li><b>Recipe Recall:</b> watch the penguin's order, then tap the foods in the same order.</li>
     <li><b>Chef's Special days:</b> a different game for each level.</li>
     <li>Play every day to keep your streak going.</li></ul>
